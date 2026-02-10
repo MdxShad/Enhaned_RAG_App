@@ -3,21 +3,36 @@ from typing import Tuple
 import re
 
 try:
-    import magic as filemagic  # linux/mac
+    import magic as filemagic
 except Exception:
     try:
-        import magic  # sometimes python-magic imports as magic
+        import magic
         filemagic = magic
     except Exception:
         filemagic = None
 
-from PyPDF2 import PdfReader
-from docx import Document
-from PIL import Image
+try:
+    from PyPDF2 import PdfReader
+except Exception:
+    PdfReader = None
 
-import pytesseract
+try:
+    from docx import Document
+except Exception:
+    Document = None
+
+try:
+    from PIL import Image
+except Exception:
+    Image = None
+
+try:
+    import pytesseract
+except Exception:
+    pytesseract = None
 
 from .ai_providers.gemini_provider import ocr_image_with_gemini
+
 
 def _detect_mime(content: bytes, filename: str) -> str:
     if filemagic:
@@ -25,7 +40,6 @@ def _detect_mime(content: bytes, filename: str) -> str:
             return filemagic.from_buffer(content, mime=True)
         except Exception:
             pass
-    # fallback: guess from extension
     ext = (filename or "").lower()
     if ext.endswith(".pdf"):
         return "application/pdf"
@@ -37,17 +51,16 @@ def _detect_mime(content: bytes, filename: str) -> str:
         return "image/*"
     return "application/octet-stream"
 
+
 def extract_text_from_file(filename: str, file_bytes: bytes, use_gemini_vision: bool = True) -> Tuple[str, str]:
-    """Return (text, mime_type) from a single file's bytes, using OCR for images.
-    """
     mime = _detect_mime(file_bytes, filename)
     if mime == "application/pdf":
         return extract_text_from_pdf(file_bytes), mime
-    elif mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+    if mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
         return extract_text_from_docx(file_bytes), mime
-    elif mime.startswith("text/"):
+    if mime.startswith("text/"):
         return extract_text_from_text(file_bytes), mime
-    elif mime.startswith("image/") or mime == "image/*":
+    if mime.startswith("image/") or mime == "image/*":
         if use_gemini_vision:
             try:
                 txt = ocr_image_with_gemini(file_bytes)
@@ -55,27 +68,29 @@ def extract_text_from_file(filename: str, file_bytes: bytes, use_gemini_vision: 
                     return txt, mime
             except Exception:
                 pass
-        # fallback to Tesseract
         return extract_text_from_image(file_bytes), mime
-    else:
-        # try best effort plain decoding
-        return extract_text_from_text(file_bytes), mime
+    return extract_text_from_text(file_bytes), mime
+
 
 def extract_text_from_pdf(file_bytes: bytes) -> str:
-    reader = PdfReader(BytesIO(file_bytes))
-    text_parts = []
-    for page in reader.pages:
-        # PyPDF2 extract_text can be None
-        ptxt = page.extract_text() or ""
-        text_parts.append(ptxt)
-    return "\n".join(text_parts)
+    if PdfReader is None:
+        return extract_text_from_text(file_bytes)
+    try:
+        reader = PdfReader(BytesIO(file_bytes))
+        return "\n".join((page.extract_text() or "") for page in reader.pages)
+    except Exception:
+        return ""
+
 
 def extract_text_from_docx(file_bytes: bytes) -> str:
-    doc = Document(BytesIO(file_bytes))
-    parts = []
-    for para in doc.paragraphs:
-        parts.append(para.text)
-    return "\n".join(parts)
+    if Document is None:
+        return extract_text_from_text(file_bytes)
+    try:
+        doc = Document(BytesIO(file_bytes))
+        return "\n".join(para.text for para in doc.paragraphs)
+    except Exception:
+        return ""
+
 
 def extract_text_from_text(file_bytes: bytes) -> str:
     try:
@@ -83,9 +98,16 @@ def extract_text_from_text(file_bytes: bytes) -> str:
     except Exception:
         return file_bytes.decode("latin-1", errors="ignore")
 
+
 def extract_text_from_image(file_bytes: bytes) -> str:
-    img = Image.open(BytesIO(file_bytes))
-    return pytesseract.image_to_string(img)
+    if Image is None or pytesseract is None:
+        return ""
+    try:
+        img = Image.open(BytesIO(file_bytes))
+        return pytesseract.image_to_string(img)
+    except Exception:
+        return ""
+
 
 def normalize_whitespace(s: str) -> str:
     s = re.sub(r"\r\n|\r|\n", " \n ", s)
