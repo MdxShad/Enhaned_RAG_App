@@ -1,7 +1,11 @@
-from typing import List, Dict, Any, Optional, Tuple
+from typing import List, Dict, Any, Optional
 import os, json, uuid
 import numpy as np
-import faiss
+
+try:
+    import faiss
+except Exception:
+    faiss = None
 
 from ..config import settings
 
@@ -12,11 +16,17 @@ def _paths():
         os.path.join(settings.FAISS_DIR, "chunks.jsonl"),
     )
 
-def _load_index(d: int) -> faiss.IndexFlatIP:
+def _load_index(d: int):
     index_path, _ = _paths()
-    if os.path.exists(index_path):
+    if faiss and os.path.exists(index_path):
         return faiss.read_index(index_path)
-    index = faiss.IndexFlatIP(d)  # we store normalized vectors => cosine == inner product
+    if faiss:
+        return faiss.IndexFlatIP(d)  # normalized vectors => cosine == inner product
+    # numpy fallback index metadata
+    if os.path.exists(index_path):
+        with open(index_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    index = {"dim": d, "embeddings": []}
     return index
 
 def _load_chunks() -> List[Dict[str, Any]]:
@@ -31,9 +41,13 @@ def _load_chunks() -> List[Dict[str, Any]]:
                     pass
     return items
 
-def _save_index(index: faiss.IndexFlatIP) -> None:
+def _save_index(index) -> None:
     index_path, _ = _paths()
-    faiss.write_index(index, index_path)
+    if faiss:
+        faiss.write_index(index, index_path)
+    else:
+        with open(index_path, "w", encoding="utf-8") as f:
+            json.dump(index, f)
 
 def _append_chunks(new_items: List[Dict[str, Any]]) -> None:
     _, chunks_path = _paths()
@@ -48,7 +62,10 @@ def add_document(filename: str, mime_type: str, chunks: List[str], embeddings: n
     # ensure normalized vectors (faiss IP works as cosine with normalized vectors)
     norms = np.linalg.norm(embeddings, axis=1, keepdims=True) + 1e-12
     emb_norm = embeddings / norms
-    index.add(emb_norm.astype("float32"))
+    if faiss:
+        index.add(emb_norm.astype("float32"))
+    else:
+        index["embeddings"].extend(emb_norm.astype("float32").tolist())
     _save_index(index)
 
     # store chunks with doc_id and global position (id)
@@ -62,11 +79,21 @@ def search(query_embedding: np.ndarray, top_k: int = 5, doc_id: Optional[str] = 
     index = _load_index(query_embedding.shape[0])
     # normalize
     q = query_embedding / (np.linalg.norm(query_embedding) + 1e-12)
-    D, I = index.search(q.reshape(1, -1).astype("float32"), top_k * 5)  # search more then filter
+    if faiss:
+        D, I = index.search(q.reshape(1, -1).astype("float32"), top_k * 5)
+        pairs = list(zip(I[0], D[0]))
+    else:
+        vectors = np.array(index.get("embeddings", []), dtype=np.float32)
+        if len(vectors) == 0:
+            pairs = []
+        else:
+            sims = vectors @ q.astype("float32")
+            ids = np.argsort(-sims)[: top_k * 5]
+            pairs = [(int(i), float(sims[i])) for i in ids]
     items = _load_chunks()
     # map id -> item with optional doc filter
     results = []
-    for idx, score in zip(I[0], D[0]):
+    for idx, score in pairs:
         if idx < 0 or idx >= len(items):
             continue
         item = items[idx]

@@ -1,20 +1,43 @@
-from typing import List, Tuple
-from dataclasses import dataclass
-import math
-
-from sentence_transformers import SentenceTransformer
+from typing import List
+import hashlib
 import numpy as np
 
 from .config import settings
 
-# Lazy-load model at module import (this can take time on first run)
 _model = None
 
-def get_model() -> SentenceTransformer:
+try:
+    from sentence_transformers import SentenceTransformer
+except Exception:
+    SentenceTransformer = None
+
+def get_model():
     global _model
+    if SentenceTransformer is None:
+        return None
     if _model is None:
         _model = SentenceTransformer(settings.EMBEDDING_MODEL)
     return _model
+
+
+def _fallback_embedding(text: str, dim: int) -> np.ndarray:
+    """Create deterministic embeddings without ML dependencies.
+
+    This keeps the app runnable in constrained environments (e.g. serverless).
+    """
+    vec = np.zeros((dim,), dtype=np.float32)
+    tokens = (text or "").lower().split()
+    if not tokens:
+        return vec
+    for tok in tokens:
+        h = hashlib.sha256(tok.encode("utf-8")).digest()
+        idx = int.from_bytes(h[:4], "big") % dim
+        sign = 1.0 if (h[4] % 2 == 0) else -1.0
+        vec[idx] += sign
+    norm = np.linalg.norm(vec)
+    if norm > 0:
+        vec /= norm
+    return vec
 
 def chunk_text(text: str, chunk_size: int = None, overlap: int = None) -> List[str]:
     if chunk_size is None:
@@ -43,6 +66,9 @@ def embed_texts(texts: List[str]) -> np.ndarray:
     if not texts:
         return np.zeros((0, settings.EMBEDDING_DIM), dtype=np.float32)
     model = get_model()
+    if model is None:
+        embs = [_fallback_embedding(t, settings.EMBEDDING_DIM) for t in texts]
+        return np.array(embs, dtype=np.float32)
     embs = model.encode(texts, show_progress_bar=False, normalize_embeddings=True)
     return np.array(embs, dtype=np.float32)
 
