@@ -29,3 +29,12 @@ The server listens on `http://localhost:8000` by default.
 - Chunk size: 1000 chars, overlap: 200 (as in your spec).
 - Embeddings: `all-MiniLM-L6-v2` (384-dim).
 - Retrieval: cosine similarity via Supabase pgvector or local FAISS fallback.
+
+
+## Vercel deployment (monorepo)
+
+This repository now includes a root `vercel.json` and `api/index.py` entrypoint so Vercel can:
+- Build and serve the Vite frontend from `frontend/dist`.
+- Route `/api/*` requests to the Flask app (`backend.app`).
+
+If deployed on Vercel, set the same environment variables there (`GEMINI_API_KEY`, optional Supabase keys).
