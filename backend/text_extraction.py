@@ -85,7 +85,10 @@ def extract_text_from_text(file_bytes: bytes) -> str:
 
 def extract_text_from_image(file_bytes: bytes) -> str:
     img = Image.open(BytesIO(file_bytes))
-    return pytesseract.image_to_string(img)
+    try:
+        return pytesseract.image_to_string(img)
+    except Exception:
+        return ""
 
 def normalize_whitespace(s: str) -> str:
     s = re.sub(r"\r\n|\r|\n", " \n ", s)
