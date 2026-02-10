@@ -1,5 +1,6 @@
 from typing import List
 import hashlib
+import os
 import numpy as np
 
 from .config import settings
@@ -15,8 +16,16 @@ def get_model():
     global _model
     if SentenceTransformer is None:
         return None
+    if os.getenv("VERCEL") == "1" or os.getenv("DISABLE_TRANSFORMER_EMBEDDINGS") == "1":
+        return None
+    if _model is False:
+        return None
     if _model is None:
-        _model = SentenceTransformer(settings.EMBEDDING_MODEL)
+        try:
+            _model = SentenceTransformer(settings.EMBEDDING_MODEL)
+        except Exception:
+            _model = False
+            return None
     return _model
 
 

@@ -100,7 +100,7 @@ def search(query_embedding: np.ndarray, top_k: int = 5, doc_id: Optional[str] = 
         if doc_id and item.get("doc_id") != doc_id:
             continue
         results.append({
-            "id": idx,
+            "id": int(idx),
             "doc_id": item.get("doc_id"),
             "content": item.get("content"),
             "similarity": float(score)
